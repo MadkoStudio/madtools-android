@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MadTools</string>
     <string name="local_processing_active">Local processing active</string>
-    <string name="offline_privacy_badge">100% Offline &amp; Private — No Internet</string>
+    <string name="offline_privacy_badge">100% Offline &amp; Private - No Internet</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_home">Home</string>
@@ -180,6 +180,8 @@
     <string name="pro_upgrade_button">Upgrade Pro</string>
     <string name="pro_debug_override">Debug: Simulate Pro Status</string>
     <string name="pro_debug_override_desc">Toggle Pro gating locally in debug builds</string>
+    <string name="settings_surface_palette">Surface palette</string>
+    <string name="settings_accent_color">Accent color</string>
     <string name="action_delete_permanent">Delete Permanently</string>
     <string name="action_cancel">Cancel</string>
     <string name="confirm_delete_title">Delete file permanently?</string>

@@ -14,8 +14,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.madko.madtools.model.AccentPalette
 import id.madko.madtools.model.AppLanguage
 import id.madko.madtools.model.AppSettings
+import id.madko.madtools.model.SurfaceTheme
 import id.madko.madtools.ui.navigation.MadToolsNavGraph
 import id.madko.madtools.ui.theme.MadToolsTheme
 import kotlinx.coroutines.launch
@@ -34,9 +36,18 @@ class MainActivity : AppCompatActivity() {
         setContent {
             val settings by container.settingsRepository.settingsFlow
                 .collectAsStateWithLifecycle(initialValue = AppSettings())
+            val proState by container.billingRepository.proState
+                .collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
 
-            MadToolsTheme(themeMode = settings.themeMode) {
+            val effectiveSurface = if (proState.isPro) settings.surfaceTheme else SurfaceTheme.DEFAULT
+            val effectiveAccent = if (proState.isPro) settings.accentPalette else AccentPalette.BLUE
+
+            MadToolsTheme(
+                themeMode = settings.themeMode,
+                surfaceTheme = effectiveSurface,
+                accentPalette = effectiveAccent
+            ) {
                 MadToolsNavGraph(
                     container = container,
                     settings = settings,
@@ -50,6 +61,12 @@ class MainActivity : AppCompatActivity() {
                     },
                     onThemeChange = { mode ->
                         scope.launch { container.settingsRepository.setThemeMode(mode) }
+                    },
+                    onSurfaceThemeChange = { surface ->
+                        scope.launch { container.settingsRepository.setSurfaceTheme(surface) }
+                    },
+                    onAccentPaletteChange = { accent ->
+                        scope.launch { container.settingsRepository.setAccentPalette(accent) }
                     },
                     onRamGuardToggle = { enabled ->
                         scope.launch { container.settingsRepository.setRamGuardEnabled(enabled) }

@@ -37,11 +37,14 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import id.madko.madtools.AppContainer
 import id.madko.madtools.R
+import id.madko.madtools.model.AccentPalette
 import id.madko.madtools.model.AppLanguage
 import id.madko.madtools.model.AppSettings
 import id.madko.madtools.model.LocalFileItem
 import id.madko.madtools.model.PickedDocument
+import id.madko.madtools.model.SurfaceTheme
 import id.madko.madtools.model.ThemeMode
+import id.madko.madtools.model.ToolCatalog
 import id.madko.madtools.model.ToolId
 import id.madko.madtools.ui.components.DockTab
 import id.madko.madtools.ui.components.FileActionBottomSheet
@@ -64,6 +67,8 @@ fun MadToolsNavGraph(
     onSharedUrisConsumed: () -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onSurfaceThemeChange: (SurfaceTheme) -> Unit,
+    onAccentPaletteChange: (AccentPalette) -> Unit,
     onRamGuardToggle: (Boolean) -> Unit
 ) {
     val navController = rememberNavController()
@@ -90,6 +95,15 @@ fun MadToolsNavGraph(
     }
 
     // Handle external Share / View intents
+    fun openToolOrPaywall(toolId: ToolId, docs: List<PickedDocument> = emptyList()) {
+        if (ToolCatalog.get(toolId).isPro && !proState.isPro) {
+            showPaywallFromHome = true
+        } else {
+            preloadedDocs = docs
+            navController.navigate(Screen.Workspace.createRoute(toolId))
+        }
+    }
+
     LaunchedEffect(pendingSharedUris) {
         if (pendingSharedUris.isNotEmpty()) {
             val imported = pendingSharedUris.mapNotNull { container.fileRepository.importUriToCache(it) }
@@ -106,7 +120,7 @@ fun MadToolsNavGraph(
                     imported.size > 1 -> ToolId.MERGE_PDF
                     else -> ToolId.COMPRESS_PDF
                 }
-                navController.navigate(Screen.Workspace.createRoute(targetTool))
+                openToolOrPaywall(targetTool, imported)
             }
         }
     }
@@ -126,7 +140,7 @@ fun MadToolsNavGraph(
                         doc.name.endsWith(".pptx", true) -> ToolId.PPT_TO_PDF
                         else -> ToolId.COMPRESS_PDF
                     }
-                    navController.navigate(Screen.Workspace.createRoute(target))
+                    openToolOrPaywall(target, listOf(doc))
                 }
             }
         }
@@ -209,8 +223,7 @@ fun MadToolsNavGraph(
                                 }
                             },
                             onToolClick = { toolId ->
-                                preloadedDocs = emptyList()
-                                navController.navigate(Screen.Workspace.createRoute(toolId))
+                                openToolOrPaywall(toolId)
                             },
                             onAllToolsClick = {
                                 scope.launch { pagerState.animateScrollToPage(DockTab.TOOLS.ordinal) }
@@ -224,8 +237,7 @@ fun MadToolsNavGraph(
                             focusSearchTrigger = focusToolsSearchTrigger,
                             isProUser = proState.isPro,
                             onToolClick = { toolId ->
-                                preloadedDocs = emptyList()
-                                navController.navigate(Screen.Workspace.createRoute(toolId))
+                                openToolOrPaywall(toolId)
                             }
                         )
 
@@ -265,6 +277,20 @@ fun MadToolsNavGraph(
                                 scope.launch { container.billingRepository.setDebugProOverride(enabled) }
                             },
                             onThemeChange = onThemeChange,
+                            onSurfaceThemeChange = { surface ->
+                                if (!proState.isPro && surface != SurfaceTheme.DEFAULT) {
+                                    showPaywallFromHome = true
+                                } else {
+                                    onSurfaceThemeChange(surface)
+                                }
+                            },
+                            onAccentPaletteChange = { accent ->
+                                if (!proState.isPro && accent != AccentPalette.BLUE) {
+                                    showPaywallFromHome = true
+                                } else {
+                                    onAccentPaletteChange(accent)
+                                }
+                            },
                             onLanguageChange = onLanguageChange,
                             onRamGuardToggle = onRamGuardToggle
                         )
@@ -360,8 +386,7 @@ fun MadToolsNavGraph(
                 scope.launch {
                     val doc = container.fileRepository.importLocalFile(fileItem)
                     if (doc != null) {
-                        preloadedDocs = listOf(doc)
-                        navController.navigate(Screen.Workspace.createRoute(toolId))
+                        openToolOrPaywall(toolId, listOf(doc))
                     }
                 }
             },

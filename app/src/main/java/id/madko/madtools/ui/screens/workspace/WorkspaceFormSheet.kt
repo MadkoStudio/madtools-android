@@ -97,7 +97,6 @@ import kotlin.math.roundToInt
 fun toolHasFormSheet(toolId: ToolId): Boolean = toolId in setOf(
     ToolId.SIGN_PDF,
     ToolId.WATERMARK_PDF,
-    ToolId.REDACT_PDF,
     ToolId.FILL_FORM,
     ToolId.CREATE_FORM,
     ToolId.EDIT_TEXT,

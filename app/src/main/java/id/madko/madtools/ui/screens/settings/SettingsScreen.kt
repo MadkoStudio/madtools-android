@@ -1,7 +1,11 @@
 package id.madko.madtools.ui.screens.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WorkspacePremium
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -30,20 +35,30 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import id.madko.madtools.R
+import id.madko.madtools.model.AccentPalette
 import id.madko.madtools.model.AppLanguage
 import id.madko.madtools.model.AppSettings
 import id.madko.madtools.model.ProState
+import id.madko.madtools.model.SurfaceTheme
 import id.madko.madtools.model.ThemeMode
+import id.madko.madtools.ui.theme.previewColors
+import id.madko.madtools.ui.theme.swatchColor
 
 @Composable
 fun SettingsScreen(
@@ -54,10 +69,17 @@ fun SettingsScreen(
     onRestoreProClick: () -> Unit = {},
     onDebugProToggle: (Boolean) -> Unit = {},
     onThemeChange: (ThemeMode) -> Unit,
+    onSurfaceThemeChange: (SurfaceTheme) -> Unit = {},
+    onAccentPaletteChange: (AccentPalette) -> Unit = {},
     onLanguageChange: (AppLanguage) -> Unit,
     onRamGuardToggle: (Boolean) -> Unit
 ) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val isDark = when (settings.themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -221,6 +243,158 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
 
+                    // Surface palette (PRO)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(R.string.settings_surface_palette),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!proState.isPro) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ProSmallPill()
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val dotColors = remember(isDark) {
+                        listOf(
+                            AccentPalette.BLUE.swatchColor(isDark),
+                            AccentPalette.EMERALD.swatchColor(isDark),
+                            AccentPalette.VIOLET.swatchColor(isDark),
+                            AccentPalette.CORAL.swatchColor(isDark)
+                        )
+                    }
+                    val activeSurface = if (proState.isPro) settings.surfaceTheme else SurfaceTheme.DEFAULT
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SurfaceTheme.entries.forEach { surfaceOption ->
+                            val selected = surfaceOption == activeSurface
+                            val isLocked = !proState.isPro && surfaceOption != SurfaceTheme.DEFAULT
+                            val (previewBg, previewFg) = remember(surfaceOption, isDark) {
+                                surfaceOption.previewColors(isDark)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .alpha(if (isLocked) 0.5f else 1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onSurfaceThemeChange(surfaceOption) }
+                                    .padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(previewBg)
+                                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.7f)
+                                            .height(3.dp)
+                                            .clip(CircleShape)
+                                            .background(previewFg)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        dotColors.forEach { dotColor ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = surfaceOption.label,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    // Accent color (PRO)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(R.string.settings_accent_color),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!proState.isPro) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ProSmallPill()
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val activeAccent = if (proState.isPro) settings.accentPalette else AccentPalette.BLUE
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AccentPalette.entries.forEach { accent ->
+                            val selected = accent == activeAccent
+                            val isLocked = !proState.isPro && accent != AccentPalette.BLUE
+                            val swatch = accent.swatchColor(isDark)
+                            val checkTint = if (accent == AccentPalette.MONO && isDark) {
+                                Color(0xFF111113)
+                            } else {
+                                Color.White
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .alpha(if (isLocked) 0.4f else 1f)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (selected) {
+                                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .padding(4.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .clickable { onAccentPaletteChange(accent) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = accent.label,
+                                        tint = checkTint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
                     // RAM Guard
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -274,5 +448,22 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProSmallPill() {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer
+    ) {
+        Text(
+            text = "PRO",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 9.sp,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+        )
     }
 }

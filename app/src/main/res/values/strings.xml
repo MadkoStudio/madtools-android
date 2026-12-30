@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MadTools</string>
     <string name="local_processing_active">Pemrosesan lokal aktif</string>
-    <string name="offline_privacy_badge">100% Offline &amp; Privat — Tanpa Internet</string>
+    <string name="offline_privacy_badge">100% Offline &amp; Privat - Tanpa Internet</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_home">Beranda</string>
@@ -180,6 +180,8 @@
     <string name="pro_upgrade_button">Upgrade Pro</string>
     <string name="pro_debug_override">Debug: Simulasi Status Pro</string>
     <string name="pro_debug_override_desc">Aktifkan atau matikan akses Pro secara lokal pada build debug</string>
+    <string name="settings_surface_palette">Palet Permukaan</string>
+    <string name="settings_accent_color">Warna Aksen</string>
     <string name="action_delete_permanent">Hapus Permanen</string>
     <string name="action_cancel">Batal</string>
     <string name="confirm_delete_title">Hapus file permanen?</string>

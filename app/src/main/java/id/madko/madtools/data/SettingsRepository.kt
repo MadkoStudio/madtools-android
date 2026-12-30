@@ -8,8 +8,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import id.madko.madtools.model.AccentPalette
 import id.madko.madtools.model.AppLanguage
 import id.madko.madtools.model.AppSettings
+import id.madko.madtools.model.SurfaceTheme
 import id.madko.madtools.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -20,6 +22,8 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val SURFACE_THEME = stringPreferencesKey("surface_theme")
+        val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
         val LANGUAGE = stringPreferencesKey("language")
         val RAM_GUARD_ENABLED = booleanPreferencesKey("ram_guard_enabled")
         val RAM_GUARD_THRESHOLD_MB = intPreferencesKey("ram_guard_threshold_mb")
@@ -29,6 +33,10 @@ class SettingsRepository(private val context: Context) {
         AppSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
+            surfaceTheme = prefs[Keys.SURFACE_THEME]?.let { runCatching { SurfaceTheme.valueOf(it) }.getOrNull() }
+                ?: SurfaceTheme.DEFAULT,
+            accentPalette = prefs[Keys.ACCENT_PALETTE]?.let { runCatching { AccentPalette.valueOf(it) }.getOrNull() }
+                ?: AccentPalette.BLUE,
             language = prefs[Keys.LANGUAGE]?.let { tag ->
                 AppLanguage.entries.firstOrNull { it.tag == tag }
             } ?: AppLanguage.INDONESIAN,
@@ -39,6 +47,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setSurfaceTheme(surfaceTheme: SurfaceTheme) {
+        context.dataStore.edit { it[Keys.SURFACE_THEME] = surfaceTheme.name }
+    }
+
+    suspend fun setAccentPalette(accentPalette: AccentPalette) {
+        context.dataStore.edit { it[Keys.ACCENT_PALETTE] = accentPalette.name }
     }
 
     suspend fun setLanguage(language: AppLanguage) {
