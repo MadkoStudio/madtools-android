@@ -1,17 +1,17 @@
 package id.madko.madtools.ui.screens.workspace
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
-import android.graphics.Path as AndroidPath
+import android.view.MotionEvent
+import android.view.View
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,7 +54,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,22 +65,16 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import id.madko.madtools.R
 import id.madko.madtools.engine.ImageExportFormat
 import id.madko.madtools.engine.LayoutMode
@@ -95,6 +89,9 @@ import id.madko.madtools.engine.ToolOptions
 import id.madko.madtools.engine.WatermarkMode
 import id.madko.madtools.model.ToolCatalog
 import id.madko.madtools.model.ToolId
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 fun toolHasFormSheet(toolId: ToolId): Boolean = toolId in setOf(
@@ -120,6 +117,366 @@ fun toolMissingRequiredInput(toolId: ToolId, options: ToolOptions): Boolean = wh
     ToolId.PROTECT_PDF, ToolId.UNLOCK_PDF -> options.password.isBlank()
     ToolId.EDIT_TEXT -> options.textEdits.isEmpty() && options.findText.isBlank()
     else -> false
+}
+
+private data class SignaturePoint(
+    val offset: Offset,
+    val widthFactor: Float = 1f,
+    val tiltAngleRad: Float = 0f,
+    val tiltRatio: Float = 0f,
+    val alpha: Float = 1f
+)
+
+private fun computeSignaturePoint(
+    x: Float,
+    y: Float,
+    pressure: Float,
+    tiltRad: Float,
+    orientationRad: Float,
+    isStylus: Boolean,
+    prevOffset: Offset?,
+    dtMs: Long,
+    prevWidthFactor: Float
+): SignaturePoint {
+    val safeDt = dtMs.coerceAtLeast(1L).toFloat()
+    return if (isStylus) {
+        val tiltRatio = (tiltRad / (PI.toFloat() / 2f)).coerceIn(0f, 1f)
+        val pressureFactor = 0.45f + pressure.coerceIn(0f, 1.5f) * 0.85f
+        val tiltFactor = 1f + tiltRatio * 1.15f
+        val rawWidth = (pressureFactor * tiltFactor).coerceIn(0.4f, 2.6f)
+        val width = prevWidthFactor + (rawWidth - prevWidthFactor) * 0.45f
+        val alpha = if (tiltRatio > 0.5f) {
+            (1f - (tiltRatio - 0.5f) * 0.28f).coerceIn(0.84f, 1f)
+        } else {
+            1f
+        }
+        SignaturePoint(
+            offset = Offset(x, y),
+            widthFactor = width,
+            tiltAngleRad = orientationRad,
+            tiltRatio = tiltRatio,
+            alpha = alpha
+        )
+    } else {
+        // Finger fallback: subtle velocity-based width taper for natural ink feel
+        val speedPxPerMs = if (prevOffset != null) {
+            hypot(x - prevOffset.x, y - prevOffset.y) / safeDt
+        } else {
+            0f
+        }
+        val targetWidth = (1.12f - (speedPxPerMs * 0.18f)).coerceIn(0.68f, 1.15f)
+        val width = prevWidthFactor + (targetWidth - prevWidthFactor) * 0.35f
+        SignaturePoint(
+            offset = Offset(x, y),
+            widthFactor = width
+        )
+    }
+}
+
+private class SignaturePadView(context: Context) : View(context) {
+    private val strokes = mutableListOf<List<SignaturePoint>>()
+    private var activeStroke = mutableListOf<SignaturePoint>()
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
+    private var stabilizedPoint = Offset.Zero
+    private var lastEventTimeMs = 0L
+    private var lastWidthFactor = 1f
+
+    private var strokeColorArgb: Int = android.graphics.Color.parseColor("#111827")
+    private var strokeWidthPx: Float = 6f
+    private var stabilization: Float = 0.55f
+    private var lastClearVersion: Int = 0
+    private var lastStyleKey: Pair<Int, Float>? = null
+
+    var onStrokeCommitted: ((Bitmap?) -> Unit)? = null
+    var onHasStrokesChanged: ((Boolean) -> Unit)? = null
+
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    fun updateStyle(colorArgb: Int, widthPx: Float, stabilizationValue: Float, clearVersion: Int) {
+        stabilization = stabilizationValue
+        if (clearVersion != lastClearVersion) {
+            lastClearVersion = clearVersion
+            strokes.clear()
+            activeStroke.clear()
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+            onHasStrokesChanged?.invoke(false)
+            invalidate()
+        }
+        val newStyle = colorArgb to widthPx
+        val prevStyle = lastStyleKey
+        strokeColorArgb = colorArgb
+        strokeWidthPx = widthPx
+        lastStyleKey = newStyle
+        if (prevStyle != null && prevStyle != newStyle) {
+            invalidate()
+            if (strokes.isNotEmpty()) {
+                onStrokeCommitted?.invoke(renderBitmap())
+            }
+        }
+    }
+
+    override fun onDraw(canvas: AndroidCanvas) {
+        super.onDraw(canvas)
+        drawStrokesOn(canvas, strokes)
+        if (activeStroke.isNotEmpty()) {
+            drawSingleStroke(canvas, activeStroke)
+        }
+    }
+
+    private fun drawStrokesOn(canvas: AndroidCanvas, list: List<List<SignaturePoint>>) {
+        list.forEach { drawSingleStroke(canvas, it) }
+    }
+
+    private fun drawSingleStroke(canvas: AndroidCanvas, pts: List<SignaturePoint>) {
+        if (pts.isEmpty()) return
+        if (pts.size == 1) {
+            val pt = pts.first()
+            val baseRadius = (strokeWidthPx * pt.widthFactor) / 2f
+            dotPaint.color = strokeColorArgb
+            dotPaint.alpha = (pt.alpha * 255f).roundToInt().coerceIn(0, 255)
+            if (pt.tiltRatio > 0.12f) {
+                val rx = baseRadius * (1f + pt.tiltRatio * 0.85f)
+                val ry = baseRadius * 0.82f
+                canvas.save()
+                canvas.rotate(Math.toDegrees(pt.tiltAngleRad.toDouble()).toFloat(), pt.offset.x, pt.offset.y)
+                canvas.drawOval(
+                    pt.offset.x - rx,
+                    pt.offset.y - ry,
+                    pt.offset.x + rx,
+                    pt.offset.y + ry,
+                    dotPaint
+                )
+                canvas.restore()
+            } else {
+                canvas.drawCircle(pt.offset.x, pt.offset.y, baseRadius, dotPaint)
+            }
+        } else if (pts.size == 2) {
+            val a = pts[0]
+            val b = pts[1]
+            val segFactor = (a.widthFactor + b.widthFactor) / 2f
+            val segAlpha = (a.alpha + b.alpha) / 2f
+            linePaint.strokeWidth = (strokeWidthPx * segFactor).coerceAtLeast(1f)
+            linePaint.color = strokeColorArgb
+            linePaint.alpha = (segAlpha * 255f).roundToInt().coerceIn(0, 255)
+            canvas.drawLine(a.offset.x, a.offset.y, b.offset.x, b.offset.y, linePaint)
+        } else {
+            // Smooth quadratic Bezier subdivision with interpolated width & alpha
+            val steps = 4
+            var prevX = pts[0].offset.x
+            var prevY = pts[0].offset.y
+            var prevW = pts[0].widthFactor
+            var prevA = pts[0].alpha
+            for (i in 1 until pts.size - 1) {
+                val p1 = pts[i]
+                val p2 = pts[i + 1]
+                val endX = (p1.offset.x + p2.offset.x) / 2f
+                val endY = (p1.offset.y + p2.offset.y) / 2f
+                val endW = (p1.widthFactor + p2.widthFactor) / 2f
+                val endA = (p1.alpha + p2.alpha) / 2f
+                val startX = prevX
+                val startY = prevY
+                val startW = prevW
+                val startA = prevA
+                for (s in 1..steps) {
+                    val t = s.toFloat() / steps
+                    val inv = 1f - t
+                    val x = inv * inv * startX + 2f * inv * t * p1.offset.x + t * t * endX
+                    val y = inv * inv * startY + 2f * inv * t * p1.offset.y + t * t * endY
+                    val w = startW + (endW - startW) * t
+                    val a = startA + (endA - startA) * t
+                    linePaint.strokeWidth = (strokeWidthPx * ((prevW + w) / 2f)).coerceAtLeast(1f)
+                    linePaint.color = strokeColorArgb
+                    linePaint.alpha = (((prevA + a) / 2f) * 255f).roundToInt().coerceIn(0, 255)
+                    canvas.drawLine(prevX, prevY, x, y, linePaint)
+                    prevX = x
+                    prevY = y
+                    prevW = w
+                    prevA = a
+                }
+            }
+            val last = pts.last()
+            linePaint.strokeWidth = (strokeWidthPx * ((prevW + last.widthFactor) / 2f)).coerceAtLeast(1f)
+            linePaint.color = strokeColorArgb
+            linePaint.alpha = (((prevA + last.alpha) / 2f) * 255f).roundToInt().coerceIn(0, 255)
+            canvas.drawLine(prevX, prevY, last.offset.x, last.offset.y, linePaint)
+        }
+    }
+
+    fun renderBitmap(): Bitmap? {
+        val allPts = strokes.flatten()
+        if (allPts.isEmpty()) return null
+        val maxFactor = allPts.maxOfOrNull { it.widthFactor } ?: 1f
+        val strokePad = (strokeWidthPx * maxFactor / 2f) + 8f
+        val maxW = width.toFloat().coerceAtLeast(1f)
+        val maxH = height.toFloat().coerceAtLeast(1f)
+        val minX = (allPts.minOf { it.offset.x } - strokePad).coerceAtLeast(0f)
+        val minY = (allPts.minOf { it.offset.y } - strokePad).coerceAtLeast(0f)
+        val maxX = (allPts.maxOf { it.offset.x } + strokePad).coerceAtMost(maxW)
+        val maxY = (allPts.maxOf { it.offset.y } + strokePad).coerceAtMost(maxH)
+        val w = (maxX - minX).toInt().coerceAtLeast(24)
+        val h = (maxY - minY).toInt().coerceAtLeast(24)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.TRANSPARENT)
+        val canvas = AndroidCanvas(bmp)
+        canvas.translate(-minX, -minY)
+        drawStrokesOn(canvas, strokes)
+        return bmp
+    }
+
+    private var lastSampleTimeMs = 0L
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        // Time-independent exponential smoothing constant (ms): 0% -> 0ms (raw), 55% -> ~36ms, 100% -> 120ms
+        val tauMs = stabilization * stabilization * 120f
+        val minDistSq = (1.5f + stabilization * 5f).let { it * it }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val idx = event.actionIndex
+                activePointerId = event.getPointerId(idx)
+                val isStylus = event.getToolType(idx) == MotionEvent.TOOL_TYPE_STYLUS
+                val pt = computeSignaturePoint(
+                    x = event.getX(idx),
+                    y = event.getY(idx),
+                    pressure = event.getPressure(idx),
+                    tiltRad = event.getAxisValue(MotionEvent.AXIS_TILT, idx),
+                    orientationRad = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, idx),
+                    isStylus = isStylus,
+                    prevOffset = null,
+                    dtMs = 16L,
+                    prevWidthFactor = 1f
+                )
+                stabilizedPoint = pt.offset
+                lastEventTimeMs = event.eventTime
+                lastSampleTimeMs = event.eventTime
+                lastWidthFactor = pt.widthFactor
+                activeStroke = mutableListOf(pt)
+                onHasStrokesChanged?.invoke(true)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx < 0) return true
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val isStylus = event.getToolType(idx) == MotionEvent.TOOL_TYPE_STYLUS
+                for (h in 0 until event.historySize) {
+                    appendSmoothedSample(
+                        rawX = event.getHistoricalX(idx, h),
+                        rawY = event.getHistoricalY(idx, h),
+                        pressure = event.getHistoricalPressure(idx, h),
+                        tiltRad = event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, idx, h),
+                        orientationRad = event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, idx, h),
+                        isStylus = isStylus,
+                        eventTimeMs = event.getHistoricalEventTime(h),
+                        tauMs = tauMs,
+                        minDistSq = minDistSq
+                    )
+                }
+                appendSmoothedSample(
+                    rawX = event.getX(idx),
+                    rawY = event.getY(idx),
+                    pressure = event.getPressure(idx),
+                    tiltRad = event.getAxisValue(MotionEvent.AXIS_TILT, idx),
+                    orientationRad = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, idx),
+                    isStylus = isStylus,
+                    eventTimeMs = event.eventTime,
+                    tauMs = tauMs,
+                    minDistSq = minDistSq
+                )
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val idx = event.actionIndex
+                if (event.getPointerId(idx) == activePointerId) {
+                    commitActiveStroke()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                commitActiveStroke()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                // Keep previously committed strokes intact; discard only uncompleted active gesture
+                if (activeStroke.isNotEmpty()) {
+                    activeStroke.clear()
+                    onHasStrokesChanged?.invoke(strokes.isNotEmpty())
+                    invalidate()
+                }
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+                return true
+            }
+            else -> return super.onTouchEvent(event)
+        }
+    }
+
+    private fun appendSmoothedSample(
+        rawX: Float,
+        rawY: Float,
+        pressure: Float,
+        tiltRad: Float,
+        orientationRad: Float,
+        isStylus: Boolean,
+        eventTimeMs: Long,
+        tauMs: Float,
+        minDistSq: Float
+    ) {
+        val sampleDt = (eventTimeMs - lastSampleTimeMs).coerceAtLeast(1L).toFloat()
+        lastSampleTimeMs = eventTimeMs
+        val emaAlpha = if (tauMs <= 0.5f) 1f else (1f - exp(-sampleDt / tauMs)).coerceIn(0.02f, 1f)
+        val sx = stabilizedPoint.x + (rawX - stabilizedPoint.x) * emaAlpha
+        val sy = stabilizedPoint.y + (rawY - stabilizedPoint.y) * emaAlpha
+        val smoothed = Offset(sx, sy)
+        val last = activeStroke.lastOrNull()?.offset
+        val dx = if (last != null) smoothed.x - last.x else 0f
+        val dy = if (last != null) smoothed.y - last.y else 0f
+        if (last == null || dx * dx + dy * dy >= minDistSq) {
+            val pt = computeSignaturePoint(
+                x = smoothed.x,
+                y = smoothed.y,
+                pressure = pressure,
+                tiltRad = tiltRad,
+                orientationRad = orientationRad,
+                isStylus = isStylus,
+                prevOffset = last,
+                dtMs = eventTimeMs - lastEventTimeMs,
+                prevWidthFactor = lastWidthFactor
+            )
+            stabilizedPoint = smoothed
+            lastEventTimeMs = eventTimeMs
+            lastWidthFactor = pt.widthFactor
+            activeStroke.add(pt)
+        } else {
+            stabilizedPoint = smoothed
+        }
+    }
+
+    private fun commitActiveStroke() {
+        parent?.requestDisallowInterceptTouchEvent(false)
+        if (activeStroke.isNotEmpty()) {
+            val finalStroke = if (activeStroke.size > 1 && activeStroke.last().offset != stabilizedPoint) {
+                activeStroke.toList() + activeStroke.last().copy(offset = stabilizedPoint)
+            } else {
+                activeStroke.toList()
+            }
+            strokes.add(finalStroke)
+            activeStroke.clear()
+            onHasStrokesChanged?.invoke(true)
+            invalidate()
+            onStrokeCommitted?.invoke(renderBitmap())
+        }
+        activePointerId = MotionEvent.INVALID_POINTER_ID
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -174,9 +531,6 @@ fun WorkspaceFormSheet(
             ) {
                 when (toolId) {
                     ToolId.SIGN_PDF -> {
-                        val strokes = remember { mutableStateListOf<List<Offset>>() }
-                        var activeStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
-                        var padSize by remember { mutableStateOf(IntSize(600, 280)) }
                         val penColors = remember {
                             listOf(
                                 Color(0xFF111827),
@@ -190,67 +544,23 @@ fun WorkspaceFormSheet(
                         var selectedColor by remember { mutableStateOf(penColors.first()) }
                         var selectedWidth by remember { mutableFloatStateOf(6f) }
                         var stabilization by remember { mutableFloatStateOf(0.55f) }
+                        var clearVersion by remember { mutableIntStateOf(0) }
+                        var hasLocalStrokes by remember { mutableStateOf(false) }
 
-                        fun renderStrokesToBitmap(
-                            strokeColor: Color = selectedColor,
-                            strokeWidthPx: Float = selectedWidth
-                        ): Bitmap? {
-                            val allPts = strokes.flatten()
-                            if (allPts.isEmpty()) return null
-                            val strokePad = (strokeWidthPx / 2f) + 6f
-                            val minX = (allPts.minOf { it.x } - strokePad).coerceAtLeast(0f)
-                            val minY = (allPts.minOf { it.y } - strokePad).coerceAtLeast(0f)
-                            val maxX = (allPts.maxOf { it.x } + strokePad).coerceAtMost(padSize.width.toFloat().coerceAtLeast(1f))
-                            val maxY = (allPts.maxOf { it.y } + strokePad).coerceAtMost(padSize.height.toFloat().coerceAtLeast(1f))
-                            val w = (maxX - minX).toInt().coerceAtLeast(24)
-                            val h = (maxY - minY).toInt().coerceAtLeast(24)
-                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            bmp.eraseColor(android.graphics.Color.TRANSPARENT)
-                            val canvas = AndroidCanvas(bmp)
-                            canvas.translate(-minX, -minY)
-                            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = strokeColor.toArgb()
-                                strokeWidth = strokeWidthPx
-                                style = Paint.Style.STROKE
-                                strokeCap = Paint.Cap.ROUND
-                                strokeJoin = Paint.Join.ROUND
-                            }
-                            strokes.forEach { pts ->
-                                if (pts.size > 1) {
-                                    val p = AndroidPath().apply {
-                                        moveTo(pts.first().x, pts.first().y)
-                                        for (i in 1 until pts.size - 1) {
-                                            val midX = (pts[i].x + pts[i + 1].x) / 2f
-                                            val midY = (pts[i].y + pts[i + 1].y) / 2f
-                                            quadTo(pts[i].x, pts[i].y, midX, midY)
-                                        }
-                                        lineTo(pts.last().x, pts.last().y)
-                                    }
-                                    canvas.drawPath(p, paint)
-                                }
-                            }
-                            return bmp
-                        }
-
-                        fun applyRenderedStrokes(
-                            strokeColor: Color = selectedColor,
-                            strokeWidthPx: Float = selectedWidth
-                        ) {
-                            renderStrokesToBitmap(strokeColor, strokeWidthPx)?.let { bmp ->
-                                onUpdateOptions { opt ->
-                                    val b = opt.overlayBox
-                                    val ratio = bmp.height.toFloat() / bmp.width.coerceAtLeast(1)
-                                    val fittedH = (b.width * ratio * 0.707f).coerceIn(0.04f, 0.50f)
-                                    val clampedTop = b.top.coerceIn(0f, 1f - fittedH)
-                                    opt.copy(
-                                        signatureBitmap = bmp,
-                                        overlayBox = b.copy(top = clampedTop, height = fittedH)
-                                    )
-                                }
+                        fun applyBitmap(bmp: Bitmap?) {
+                            if (bmp == null) return
+                            onUpdateOptions { opt ->
+                                val b = opt.overlayBox
+                                val ratio = bmp.height.toFloat() / bmp.width.coerceAtLeast(1)
+                                val fittedH = (b.width * ratio * 0.707f).coerceIn(0.04f, 0.50f)
+                                val clampedTop = b.top.coerceIn(0f, 1f - fittedH)
+                                opt.copy(
+                                    signatureBitmap = bmp,
+                                    overlayBox = b.copy(top = clampedTop, height = fittedH)
+                                )
                             }
                         }
 
-                        var stabilizedPoint by remember { mutableStateOf(Offset.Zero) }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -260,54 +570,11 @@ fun WorkspaceFormSheet(
                                 .border(
                                     BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     RoundedCornerShape(12.dp)
-                                )
-                                .onSizeChanged { padSize = it }
-                                .pointerInput(stabilization) {
-                                    val emaAlpha = (1f - stabilization * 0.85f).coerceIn(0.15f, 1f)
-                                    val minDistSq = (1f + stabilization * 3f).let { it * it }
-                                    detectDragGestures(
-                                        onDragStart = { offset ->
-                                            stabilizedPoint = offset
-                                            activeStroke = listOf(offset)
-                                        },
-                                        onDrag = { change, _ ->
-                                            change.consume()
-                                            val raw = change.position
-                                            val smoothed = Offset(
-                                                stabilizedPoint.x + (raw.x - stabilizedPoint.x) * emaAlpha,
-                                                stabilizedPoint.y + (raw.y - stabilizedPoint.y) * emaAlpha
-                                            )
-                                            stabilizedPoint = smoothed
-                                            val last = activeStroke.lastOrNull()
-                                            if (last == null) {
-                                                activeStroke = listOf(smoothed)
-                                            } else {
-                                                val dx = smoothed.x - last.x
-                                                val dy = smoothed.y - last.y
-                                                if (dx * dx + dy * dy >= minDistSq) {
-                                                    activeStroke = activeStroke + smoothed
-                                                }
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            if (activeStroke.isNotEmpty()) {
-                                                val finalStroke = if (activeStroke.last() != stabilizedPoint) {
-                                                    activeStroke + stabilizedPoint
-                                                } else {
-                                                    activeStroke
-                                                }
-                                                strokes.add(finalStroke)
-                                                activeStroke = emptyList()
-                                                applyRenderedStrokes()
-                                            }
-                                        },
-                                        onDragCancel = { activeStroke = emptyList() }
-                                    )
-                                },
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             val sig = options.signatureBitmap
-                            if (strokes.isEmpty() && activeStroke.isEmpty()) {
+                            if (!hasLocalStrokes) {
                                 if (sig != null && !sig.isRecycled) {
                                     Image(
                                         bitmap = sig.asImageBitmap(),
@@ -324,33 +591,26 @@ fun WorkspaceFormSheet(
                                         color = Color.Gray
                                     )
                                 }
-                            } else {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val allStrokes = strokes + listOf(activeStroke)
-                                    allStrokes.forEach { pts ->
-                                        if (pts.size > 1) {
-                                            val path = Path().apply {
-                                                moveTo(pts.first().x, pts.first().y)
-                                                for (i in 1 until pts.size - 1) {
-                                                    val midX = (pts[i].x + pts[i + 1].x) / 2f
-                                                    val midY = (pts[i].y + pts[i + 1].y) / 2f
-                                                    quadraticTo(pts[i].x, pts[i].y, midX, midY)
-                                                }
-                                                lineTo(pts.last().x, pts.last().y)
-                                            }
-                                            drawPath(
-                                                path = path,
-                                                color = selectedColor,
-                                                style = Stroke(
-                                                    width = selectedWidth,
-                                                    cap = StrokeCap.Round,
-                                                    join = StrokeJoin.Round
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
                             }
+                            AndroidView(
+                                factory = { ctx ->
+                                    SignaturePadView(ctx).apply {
+                                        onStrokeCommitted = { bmp -> applyBitmap(bmp) }
+                                        onHasStrokesChanged = { hasLocalStrokes = it }
+                                    }
+                                },
+                                update = { view ->
+                                    view.onStrokeCommitted = { bmp -> applyBitmap(bmp) }
+                                    view.onHasStrokesChanged = { hasLocalStrokes = it }
+                                    view.updateStyle(
+                                        colorArgb = selectedColor.toArgb(),
+                                        widthPx = selectedWidth,
+                                        stabilizationValue = stabilization,
+                                        clearVersion = clearVersion
+                                    )
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
 
                         // Color picker & Line weight controls for drawn signature
@@ -379,7 +639,6 @@ fun WorkspaceFormSheet(
                                             .background(color)
                                             .clickable {
                                                 selectedColor = color
-                                                if (strokes.isNotEmpty()) applyRenderedStrokes(strokeColor = color)
                                             }
                                     )
                                 }
@@ -407,7 +666,6 @@ fun WorkspaceFormSheet(
                                             )
                                             .clickable {
                                                 selectedWidth = w
-                                                if (strokes.isNotEmpty()) applyRenderedStrokes(strokeWidthPx = w)
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -508,8 +766,8 @@ fun WorkspaceFormSheet(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    strokes.clear()
-                                    activeStroke = emptyList()
+                                    clearVersion++
+                                    hasLocalStrokes = false
                                     onUpdateOptions { it.copy(signatureBitmap = null) }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -521,8 +779,8 @@ fun WorkspaceFormSheet(
                             }
                             Button(
                                 onClick = {
-                                    strokes.clear()
-                                    activeStroke = emptyList()
+                                    clearVersion++
+                                    hasLocalStrokes = false
                                     onPickSignatureImage()
                                 },
                                 modifier = Modifier.weight(1f),
