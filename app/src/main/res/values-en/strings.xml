@@ -175,9 +175,11 @@
     <string name="pro_restored_none">No active subscription found</string>
     <string name="pro_card_active_title">MadTools Pro Active</string>
     <string name="pro_card_active_desc">All Pro features unlocked on this device</string>
+    <string name="pro_card_active_debug_desc">Pro preview active (debug).</string>
     <string name="pro_card_free_title">Free Plan</string>
     <string name="pro_upgrade_button">Upgrade Pro</string>
     <string name="pro_debug_override">Debug: Simulate Pro Status</string>
+    <string name="pro_debug_override_desc">Toggle Pro gating locally in debug builds</string>
     <string name="action_delete_permanent">Delete Permanently</string>
     <string name="action_cancel">Cancel</string>
     <string name="confirm_delete_title">Delete file permanently?</string>

@@ -27,11 +27,13 @@ import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -58,6 +60,8 @@ import id.madko.madtools.model.ProState
 fun ProPaywallSheet(
     proState: ProState,
     offers: List<ProPlanOffer>,
+    isDebuggable: Boolean = false,
+    onDebugProToggle: (Boolean) -> Unit = {},
     onSubscribe: (Activity, ProPlanId) -> PurchaseLaunchResult,
     onRestore: () -> Unit,
     onDismiss: () -> Unit
@@ -310,6 +314,37 @@ fun ProPaywallSheet(
             ) {
                 TextButton(onClick = onRestore) {
                     Text(stringResource(R.string.pro_restore_purchases))
+                }
+            }
+
+            if (isDebuggable) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onDebugProToggle(!proState.isDebugOverride) }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.pro_debug_override),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.pro_debug_override_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = proState.isDebugOverride,
+                        onCheckedChange = onDebugProToggle
+                    )
                 }
             }
         }

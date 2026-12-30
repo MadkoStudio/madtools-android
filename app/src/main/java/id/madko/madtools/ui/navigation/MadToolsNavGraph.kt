@@ -300,6 +300,10 @@ fun MadToolsNavGraph(
                     viewModel = vm,
                     proState = proState,
                     proOffers = proOffers,
+                    isDebuggable = container.billingRepository.isDebuggable,
+                    onDebugProToggle = { enabled ->
+                        scope.launch { container.billingRepository.setDebugProOverride(enabled) }
+                    },
                     onSubscribePro = { activity, planId ->
                         container.billingRepository.launchPurchase(activity, planId)
                     },
@@ -391,6 +395,10 @@ fun MadToolsNavGraph(
         ProPaywallSheet(
             proState = proState,
             offers = proOffers,
+            isDebuggable = container.billingRepository.isDebuggable,
+            onDebugProToggle = { enabled ->
+                scope.launch { container.billingRepository.setDebugProOverride(enabled) }
+            },
             onSubscribe = { activity, planId ->
                 container.billingRepository.launchPurchase(activity, planId)
             },

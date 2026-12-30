@@ -110,6 +110,8 @@ fun WorkspaceScreen(
     viewModel: WorkspaceViewModel,
     proState: ProState = ProState(),
     proOffers: List<ProPlanOffer> = emptyList(),
+    isDebuggable: Boolean = false,
+    onDebugProToggle: (Boolean) -> Unit = {},
     onSubscribePro: (android.app.Activity, ProPlanId) -> PurchaseLaunchResult = { _, _ -> PurchaseLaunchResult.ProductNotConfigured },
     onRestorePro: () -> Unit = {},
     onBack: () -> Unit,
@@ -596,6 +598,8 @@ fun WorkspaceScreen(
             ProPaywallSheet(
                 proState = proState,
                 offers = proOffers,
+                isDebuggable = isDebuggable,
+                onDebugProToggle = onDebugProToggle,
                 onSubscribe = onSubscribePro,
                 onRestore = onRestorePro,
                 onDismiss = { showPaywallSheet = false }

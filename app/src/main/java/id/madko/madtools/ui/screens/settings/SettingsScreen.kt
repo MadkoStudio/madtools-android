@@ -108,8 +108,11 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = stringResource(
-                                    if (proState.isPro) R.string.pro_card_active_desc
-                                    else R.string.pro_card_free_desc_play
+                                    when {
+                                        proState.isDebugOverride -> R.string.pro_card_active_debug_desc
+                                        proState.isPro -> R.string.pro_card_active_desc
+                                        else -> R.string.pro_card_free_desc_play
+                                    }
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

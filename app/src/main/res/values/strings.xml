@@ -175,9 +175,11 @@
     <string name="pro_restored_none">Tidak ditemukan langganan aktif</string>
     <string name="pro_card_active_title">MadTools Pro Aktif</string>
     <string name="pro_card_active_desc">Semua fitur Pro terbuka penuh di perangkat ini</string>
+    <string name="pro_card_active_debug_desc">Preview Pro aktif (debug)</string>
     <string name="pro_card_free_title">Paket Gratis</string>
     <string name="pro_upgrade_button">Upgrade Pro</string>
     <string name="pro_debug_override">Debug: Simulasi Status Pro</string>
+    <string name="pro_debug_override_desc">Aktifkan atau matikan akses Pro secara lokal pada build debug</string>
     <string name="action_delete_permanent">Hapus Permanen</string>
     <string name="action_cancel">Batal</string>
     <string name="confirm_delete_title">Hapus file permanen?</string>
